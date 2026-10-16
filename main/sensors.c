@@ -11,7 +11,7 @@
 #define SDA_PIN GPIO_NUM_18
 #define SCL_PIN GPIO_NUM_19
 #define I2C_SCL_SPEED_HZ 100000 /*!< BME280 supports standard (100 kHz) and fast (400 kHz) mode */
-#define I2C_XFER_TIMEOUT_MS 10
+#define I2C_XFER_TIMEOUT_MS 100 /*!< Must be several ticks: at 100 Hz a 10 ms timeout is one tick and can expire almost at once */
 #define I2C_MAX_WRITE_LEN 32 /*!< bme280_set_regs writes at most 20 bytes */
 
 
@@ -95,9 +95,29 @@ int sensors_init()
 	return rslt;
 }
 
+/* Sorts the values in place and returns the middle one */
+static double median(double *values, uint8_t count)
+{
+    for (uint8_t i = 1; i < count; i++)
+    {
+        double v = values[i];
+        uint8_t j = i;
+        for (; j > 0 && values[j - 1] > v; j--)
+            values[j] = values[j - 1];
+        values[j] = v;
+    }
+    return values[count / 2];
+}
+
+/*
+ * Takes SAMPLE_COUNT readings and keeps the median of each value, so one corrupted
+ * reading can't be published. comp_data is only updated if every reading succeeds.
+ */
 int sensors_acquire()
 {
     int8_t rslt = BME280_OK;
+    struct bme280_data sample;
+    double temps[SAMPLE_COUNT], hums[SAMPLE_COUNT], presses[SAMPLE_COUNT];
 
     for (uint8_t idx = 0; idx < SAMPLE_COUNT; idx++)
     {
@@ -111,23 +131,33 @@ int sensors_acquire()
         dev.delay_us(period, dev.intf_ptr);
 
         /* Read compensated data */
-        rslt = bme280_get_sensor_data(BME280_ALL, &comp_data, &dev);
+        rslt = bme280_get_sensor_data(BME280_ALL, &sample, &dev);
         bme280_error_codes_print_result("bme280_get_sensor_data", rslt);
         if (rslt != BME280_OK)
             return rslt;
 
 #ifndef BME280_DOUBLE_ENABLE
-        comp_data.temperature = comp_data.temperature / 100;
+        sample.temperature = sample.temperature / 100;
 #endif
 
 #ifdef BME280_DOUBLE_ENABLE
-        printf("Temperature[%d]:   %lf deg C %lf deg F\n", idx, comp_data.temperature, CtoF(comp_data.temperature));
-        printf("Humidity[%d]:   %lf %%RH\n", idx, comp_data.humidity);
-        printf("Pressure[%d]:  %lf Pa\n", idx, comp_data.pressure);
+        printf("Temperature[%d]:   %lf deg C %lf deg F\n", idx, sample.temperature, CtoF(sample.temperature));
+        printf("Humidity[%d]:   %lf %%RH\n", idx, sample.humidity);
+        printf("Pressure[%d]:  %lf Pa\n", idx, sample.pressure);
 #else
-        printf("Temperature[%d]:   %ld deg C\n", idx, (long int)comp_data.temperature);
+        printf("Temperature[%d]:   %ld deg C\n", idx, (long int)sample.temperature);
 #endif
+        temps[idx] = sample.temperature;
+        hums[idx] = sample.humidity;
+        presses[idx] = sample.pressure;
     }
+
+    comp_data.temperature = median(temps, SAMPLE_COUNT);
+    comp_data.humidity = median(hums, SAMPLE_COUNT);
+    comp_data.pressure = median(presses, SAMPLE_COUNT);
+#ifdef BME280_DOUBLE_ENABLE
+    printf("Median: %lf deg C, %lf %%RH, %lf Pa\n", comp_data.temperature, comp_data.humidity, comp_data.pressure);
+#endif
 
     return rslt;
 }
