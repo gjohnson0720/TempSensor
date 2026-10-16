@@ -5,39 +5,127 @@
 #include "esp_netif.h"
 #include "protocol_examples_common.h"
 #include "esp_log.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/event_groups.h"
 
 static const char *TAG = "MQTT5";
 
+#define MQTT_CONNECTED_BIT  BIT0
+#define MQTT_FAILED_BIT     BIT1  /*!< disconnected or error; auto reconnect is disabled */
+#define MQTT_PUBLISHED_BIT  BIT2  /*!< set on each PUBACK */
+
 static esp_mqtt_client_handle_t client;
-char stemp[12];
+static EventGroupHandle_t mqtt_events;
+static bool wifi_connected = false;
+static int published_count = 0;  /*!< written by the main task only */
+static volatile int acked_count = 0;  /*!< written by the MQTT task only */
+static char stemp[12];
 
 
 static esp_mqtt_client_handle_t mqtt5_app_start(void);
 static void log_error_if_nonzero(const char *message, int error_code);
 
-void mqtt_client_init()
+static esp_err_t nvs_init(void)
 {
-	ESP_ERROR_CHECK(nvs_flash_init());
+	esp_err_t err = nvs_flash_init();
+	if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND)
+	{
+		ESP_ERROR_CHECK(nvs_flash_erase());
+		err = nvs_flash_init();
+	}
+	return err;
+}
+
+esp_err_t mqtt_client_init(int timeout_ms)
+{
+	esp_err_t err = nvs_init();
+	if (err != ESP_OK)
+	{
+		ESP_LOGE(TAG, "nvs_flash_init failed: %s", esp_err_to_name(err));
+		return err;
+	}
     ESP_ERROR_CHECK(esp_netif_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());
-	ESP_ERROR_CHECK(example_connect());
+
+	err = example_connect();
+	if (err != ESP_OK)
+	{
+		ESP_LOGE(TAG, "Wi-Fi connect failed: %s", esp_err_to_name(err));
+		return err;
+	}
+	wifi_connected = true;
+
+	mqtt_events = xEventGroupCreate();
+	if (mqtt_events == NULL)
+		return ESP_ERR_NO_MEM;
 
 	client = mqtt5_app_start();
+	if (client == NULL)
+		return ESP_FAIL;
+
+	EventBits_t bits = xEventGroupWaitBits(mqtt_events, MQTT_CONNECTED_BIT | MQTT_FAILED_BIT,
+			pdFALSE, pdFALSE, pdMS_TO_TICKS(timeout_ms));
+	if (!(bits & MQTT_CONNECTED_BIT))
+	{
+		ESP_LOGE(TAG, "MQTT connect %s", (bits & MQTT_FAILED_BIT) ? "failed" : "timed out");
+		return (bits & MQTT_FAILED_BIT) ? ESP_FAIL : ESP_ERR_TIMEOUT;
+	}
+	return ESP_OK;
 }
 
 void mqtt_client_deinit()
 {
-	esp_mqtt_client_stop(client);
-	example_disconnect();
+	if (client != NULL)
+	{
+		esp_mqtt_client_stop(client);
+		esp_mqtt_client_destroy(client);
+		client = NULL;
+	}
+	/* example_disconnect() aborts if example_connect() did not succeed */
+	if (wifi_connected)
+	{
+		example_disconnect();
+		wifi_connected = false;
+	}
 }
 
 void mqtt_publish_value(const char* topic, double value)
 {
 	snprintf(stemp, sizeof(stemp), "%.1f", value);
-	ESP_LOGI(TAG, "sending =%s", stemp);
-	int msg_id = esp_mqtt_client_publish(client, topic, stemp, 0, 0, 1);
-	ESP_LOGI(TAG, "publish temp, msg_id=%d", msg_id);
-	vTaskDelay(pdMS_TO_TICKS(100));
+	ESP_LOGI(TAG, "sending %s=%s", topic, stemp);
+	int msg_id = esp_mqtt_client_publish(client, topic, stemp, 0, 1, 1);
+	if (msg_id < 0)
+	{
+		ESP_LOGE(TAG, "publish %s failed", topic);
+		return;
+	}
+	published_count++;
+	ESP_LOGI(TAG, "publish %s, msg_id=%d", topic, msg_id);
+}
+
+esp_err_t mqtt_wait_published(int timeout_ms)
+{
+	TickType_t start = xTaskGetTickCount();
+	TickType_t timeout = pdMS_TO_TICKS(timeout_ms);
+
+	while (acked_count < published_count)
+	{
+		TickType_t elapsed = xTaskGetTickCount() - start;
+		if (elapsed >= timeout)
+		{
+			ESP_LOGE(TAG, "timed out waiting for acks (%d of %d)", acked_count, published_count);
+			return ESP_ERR_TIMEOUT;
+		}
+		EventBits_t bits = xEventGroupWaitBits(mqtt_events, MQTT_PUBLISHED_BIT | MQTT_FAILED_BIT,
+				pdFALSE, pdFALSE, timeout - elapsed);
+		if (bits & MQTT_FAILED_BIT)
+		{
+			ESP_LOGE(TAG, "connection lost waiting for acks (%d of %d)", acked_count, published_count);
+			return ESP_FAIL;
+		}
+		xEventGroupClearBits(mqtt_events, MQTT_PUBLISHED_BIT);
+	}
+	return ESP_OK;
 }
 
 
@@ -50,9 +138,12 @@ static void mqtt5_event_handler(void *handler_args, esp_event_base_t base, int32
     switch ((esp_mqtt_event_id_t)event_id) {
     case MQTT_EVENT_CONNECTED:
         ESP_LOGI(TAG, "MQTT_EVENT_CONNECTED");
+        xEventGroupSetBits(mqtt_events, MQTT_CONNECTED_BIT);
         break;
     case MQTT_EVENT_DISCONNECTED:
         ESP_LOGI(TAG, "MQTT_EVENT_DISCONNECTED");
+        xEventGroupClearBits(mqtt_events, MQTT_CONNECTED_BIT);
+        xEventGroupSetBits(mqtt_events, MQTT_FAILED_BIT);
         break;
     case MQTT_EVENT_SUBSCRIBED:
         ESP_LOGI(TAG, "MQTT_EVENT_SUBSCRIBED, msg_id=%d", event->msg_id);
@@ -62,6 +153,8 @@ static void mqtt5_event_handler(void *handler_args, esp_event_base_t base, int32
         break;
     case MQTT_EVENT_PUBLISHED:
         ESP_LOGI(TAG, "MQTT_EVENT_PUBLISHED, msg_id=%d", event->msg_id);
+        acked_count++;
+        xEventGroupSetBits(mqtt_events, MQTT_PUBLISHED_BIT);
         break;
     case MQTT_EVENT_DATA:
         ESP_LOGI(TAG, "MQTT_EVENT_DATA");
@@ -81,6 +174,7 @@ static void mqtt5_event_handler(void *handler_args, esp_event_base_t base, int32
             log_error_if_nonzero("captured as transport's socket errno",  event->error_handle->esp_transport_sock_errno);
             ESP_LOGI(TAG, "Last errno string (%s)", strerror(event->error_handle->esp_transport_sock_errno));
         }
+        xEventGroupSetBits(mqtt_events, MQTT_FAILED_BIT);
         break;
     default:
         ESP_LOGI(TAG, "Other event id:%d", event->event_id);
@@ -104,6 +198,10 @@ esp_mqtt_client_handle_t mqtt5_app_start(void)
     };
 
     esp_mqtt_client_handle_t client = esp_mqtt_client_init(&mqtt5_cfg);
+    if (client == NULL) {
+        ESP_LOGE(TAG, "esp_mqtt_client_init failed");
+        return NULL;
+    }
 
     esp_mqtt_client_register_event(client, ESP_EVENT_ANY_ID, mqtt5_event_handler, NULL);
     esp_mqtt_client_start(client);

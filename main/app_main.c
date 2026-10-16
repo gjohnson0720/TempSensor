@@ -12,9 +12,11 @@
 
 #define TAG "Main"
 
-void app_main(void)
+#define MQTT_CONNECT_TIMEOUT_MS  10000
+#define MQTT_PUBLISH_TIMEOUT_MS  5000
+
+static bool read_sensors(void)
 {
-	mqtt_client_init();
 	for (int i = 0; i < 10; i++)
 	{
 		int rslt = sensors_init();
@@ -31,18 +33,25 @@ void app_main(void)
 			vTaskDelay(pdMS_TO_TICKS(100));
 			continue;
 		}
+		return true;
+	}
+	return false;
+}
 
+void app_main(void)
+{
+	/* Any failure falls through to deep sleep so the device retries on the next wakeup */
+	if (mqtt_client_init(MQTT_CONNECT_TIMEOUT_MS) == ESP_OK && read_sensors())
+	{
 		mqtt_publish_value("home/garage/temperature", sensors_temp());
 		mqtt_publish_value("home/garage/humidity", sensors_humidity());
 		mqtt_publish_value("home/garage/pressure", sensors_pressure());
-		vTaskDelay(pdMS_TO_TICKS(1000));
-		break;
+		mqtt_wait_published(MQTT_PUBLISH_TIMEOUT_MS);
 	}
 	mqtt_client_deinit();
 
 	const int wakeup_time_sec = 5 * 60;
 	printf("Enabling timer wakeup, %ds\n", wakeup_time_sec);
-	ESP_ERROR_CHECK(esp_sleep_enable_timer_wakeup(wakeup_time_sec * 1000000));
+	ESP_ERROR_CHECK(esp_sleep_enable_timer_wakeup(wakeup_time_sec * 1000000ULL));
 	esp_deep_sleep_start();
-	vTaskDelete(NULL);
 }
