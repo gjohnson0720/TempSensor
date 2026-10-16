@@ -1,9 +1,5 @@
 #include "mqtt.h"
 #include "mqtt_client.h"
-#include "nvs_flash.h"
-#include "esp_event.h"
-#include "esp_netif.h"
-#include "protocol_examples_common.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/event_groups.h"
@@ -16,50 +12,28 @@ static const char *TAG = "MQTT5";
 
 static esp_mqtt_client_handle_t client;
 static EventGroupHandle_t mqtt_events;
-static bool wifi_connected = false;
 static int published_count = 0;  /*!< written by the main task only */
 static volatile int acked_count = 0;  /*!< written by the MQTT task only */
 static char stemp[12];
 
 
-static esp_mqtt_client_handle_t mqtt5_app_start(void);
+static esp_mqtt_client_handle_t mqtt5_app_start(const char *uri);
 static void log_error_if_nonzero(const char *message, int error_code);
 
-static esp_err_t nvs_init(void)
+esp_err_t mqtt_connect(const char *uri, int timeout_ms)
 {
-	esp_err_t err = nvs_flash_init();
-	if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND)
-	{
-		ESP_ERROR_CHECK(nvs_flash_erase());
-		err = nvs_flash_init();
-	}
-	return err;
-}
-
-esp_err_t mqtt_client_init(int timeout_ms)
-{
-	esp_err_t err = nvs_init();
-	if (err != ESP_OK)
-	{
-		ESP_LOGE(TAG, "nvs_flash_init failed: %s", esp_err_to_name(err));
-		return err;
-	}
-    ESP_ERROR_CHECK(esp_netif_init());
-    ESP_ERROR_CHECK(esp_event_loop_create_default());
-
-	err = example_connect();
-	if (err != ESP_OK)
-	{
-		ESP_LOGE(TAG, "Wi-Fi connect failed: %s", esp_err_to_name(err));
-		return err;
-	}
-	wifi_connected = true;
-
-	mqtt_events = xEventGroupCreate();
+	mqtt_disconnect();
 	if (mqtt_events == NULL)
-		return ESP_ERR_NO_MEM;
+	{
+		mqtt_events = xEventGroupCreate();
+		if (mqtt_events == NULL)
+			return ESP_ERR_NO_MEM;
+	}
+	xEventGroupClearBits(mqtt_events, MQTT_CONNECTED_BIT | MQTT_FAILED_BIT | MQTT_PUBLISHED_BIT);
+	published_count = 0;
+	acked_count = 0;
 
-	client = mqtt5_app_start();
+	client = mqtt5_app_start(uri);
 	if (client == NULL)
 		return ESP_FAIL;
 
@@ -73,7 +47,7 @@ esp_err_t mqtt_client_init(int timeout_ms)
 	return ESP_OK;
 }
 
-void mqtt_client_deinit()
+void mqtt_disconnect(void)
 {
 	if (client != NULL)
 	{
@@ -81,12 +55,13 @@ void mqtt_client_deinit()
 		esp_mqtt_client_destroy(client);
 		client = NULL;
 	}
-	/* example_disconnect() aborts if example_connect() did not succeed */
-	if (wifi_connected)
-	{
-		example_disconnect();
-		wifi_connected = false;
-	}
+	if (mqtt_events != NULL)
+		xEventGroupClearBits(mqtt_events, MQTT_CONNECTED_BIT);
+}
+
+bool mqtt_is_connected(void)
+{
+	return client != NULL && (xEventGroupGetBits(mqtt_events) & MQTT_CONNECTED_BIT);
 }
 
 void mqtt_publish_value(const char* topic, double value)
@@ -182,10 +157,10 @@ static void mqtt5_event_handler(void *handler_args, esp_event_base_t base, int32
     }
 }
 
-esp_mqtt_client_handle_t mqtt5_app_start(void)
+esp_mqtt_client_handle_t mqtt5_app_start(const char *uri)
 {
     esp_mqtt_client_config_t mqtt5_cfg = {
-        .broker.address.uri = CONFIG_BROKER_URL,
+        .broker.address.uri = uri,
         .session.protocol_ver = MQTT_PROTOCOL_V_5,
         .network.disable_auto_reconnect = true,
 //        .credentials.username = "123",
