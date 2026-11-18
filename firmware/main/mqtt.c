@@ -14,7 +14,6 @@ static esp_mqtt_client_handle_t client;
 static EventGroupHandle_t mqtt_events;
 static int published_count = 0;  /*!< written by the main task only */
 static volatile int acked_count = 0;  /*!< written by the MQTT task only */
-static char stemp[12];
 
 
 static esp_mqtt_client_handle_t mqtt5_app_start(const char *uri);
@@ -66,9 +65,15 @@ bool mqtt_is_connected(void)
 
 void mqtt_publish_value(const char* topic, double value)
 {
-	snprintf(stemp, sizeof(stemp), "%.1f", value);
-	ESP_LOGI(TAG, "sending %s=%s", topic, stemp);
-	int msg_id = esp_mqtt_client_publish(client, topic, stemp, 0, 1, 1);
+	char payload[12];
+	snprintf(payload, sizeof(payload), "%.1f", value);
+	mqtt_publish_text(topic, payload);
+}
+
+void mqtt_publish_text(const char *topic, const char *payload)
+{
+	ESP_LOGI(TAG, "sending %s=%s", topic, payload);
+	int msg_id = esp_mqtt_client_publish(client, topic, payload, 0, 1, 1);
 	if (msg_id < 0)
 	{
 		ESP_LOGE(TAG, "publish %s failed", topic);

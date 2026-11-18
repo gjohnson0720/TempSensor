@@ -26,11 +26,11 @@ menu "TempSensor Configuration"
 
     config BLE_ALWAYS_ON
         bool "Always start in BLE config mode (debug)"
-        default y
+        default n
         help
             When enabled the device stays awake with the BLE server running on every boot.
-            When disabled, config mode only starts at power on (or the EN/reset button),
-            never on a wakeup from deep sleep.
+            When disabled, config mode starts on power on, EN/reset, or a SETUP
+            button wakeup. Periodic timer wakeups skip BLE.
 
     config BLE_IDLE_TIMEOUT_S
         int "Leave config mode after this many seconds without a BLE connection"

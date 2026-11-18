@@ -29,3 +29,6 @@ CMakeSettings.json
 /.metadata/
 /Debug/
 *.old
+
+# ESP-IDF managed components
+/managed_components/

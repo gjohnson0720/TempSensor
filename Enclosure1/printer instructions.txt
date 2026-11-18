@@ -1,0 +1,6 @@
+You need the two STL files, a slicer set up for your printer, and PLA or PETG filament. You only need OpenSCAD if you want to edit the enclosure.
+1. Extract TempSensor-base.stl and TempSensor-lid.stl from TempSensor-Enclosure.zip.
+2. Import both into your printer’s slicer. They’re already oriented for printing base floor-down and lid exterior face-down. Each part has a footprint of 90.5 × 34 mm.
+3. Start with 0.2 mm layers, 3 walls, and 15–20% infill. Try supports off and inspect the slicer preview at the short bridge over the lid’s USB-C opening.
+4. Use PLA for the first fit check. If the sensor will live in a hot garage, use PETG for the final case.
+For assembly, have two M2 × 4 mm screws for the PCB and four M2 × 14 mm screws for the lid. Test-fit the PCB and your actual USB-C cable before installing the battery.
