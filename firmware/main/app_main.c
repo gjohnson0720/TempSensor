@@ -24,6 +24,7 @@
 #define STATUS_PERIOD_MS         2000
 #define SENSOR_PERIOD_MS         10000
 #define SETUP_BUTTON_GPIO         GPIO_NUM_2
+#define AWAKE_LED_GPIO            GPIO_NUM_15  /*!< XIAO ESP32-C6 yellow user LED, active low */
 #define SETUP_BUTTON_MASK        (UINT64_C(1) << SETUP_BUTTON_GPIO)
 #define BUTTON_POLL_MS            20
 #define BUTTON_RELEASE_TIMEOUT_MS 2000
@@ -35,6 +36,21 @@
 #endif
 
 static bool sensors_valid = false;
+
+/* Lit for as long as the processor is awake: from boot until just before deep sleep */
+static void awake_led(bool on)
+{
+	if (on)
+	{
+		gpio_set_direction(AWAKE_LED_GPIO, GPIO_MODE_OUTPUT);
+		gpio_set_level(AWAKE_LED_GPIO, 0);
+	}
+	else
+	{
+		gpio_set_level(AWAKE_LED_GPIO, 1);
+		gpio_reset_pin(AWAKE_LED_GPIO);  /* input with pull-up so the LED stays dark while asleep */
+	}
+}
 
 static bool read_sensors(void)
 {
@@ -75,19 +91,26 @@ static void disconnect(void)
 	wifi_disconnect();
 }
 
-static void publish(void)
+static const char *topic(const app_config_t *cfg, const char *leaf)
+{
+	static char buf[CONFIG_TOPIC_MAX_LEN + 32];
+	snprintf(buf, sizeof(buf), "%s/%s", cfg->topic, leaf);
+	return buf;
+}
+
+static void publish(const app_config_t *cfg)
 {
 	if (sensors_valid)
 	{
-		mqtt_publish_value("home/garage/temperature", sensors_temp());
-		mqtt_publish_value("home/garage/humidity", sensors_humidity());
-		mqtt_publish_value("home/garage/pressure", sensors_pressure());
+		mqtt_publish_value(topic(cfg, "temperature"), sensors_temp());
+		mqtt_publish_value(topic(cfg, "humidity"), sensors_humidity());
+		mqtt_publish_value(topic(cfg, "pressure"), sensors_pressure());
 	}
 	else
 	{
 		ESP_LOGW(TAG, "BME280 read failed; skipping measurement publish");
 	}
-	mqtt_publish_text("home/garage/sensor_status", sensors_valid ? "ok" : "error");
+	mqtt_publish_text(topic(cfg, "sensor_status"), sensors_valid ? "ok" : "error");
 	mqtt_wait_published(MQTT_PUBLISH_TIMEOUT_MS);
 }
 
@@ -136,7 +159,7 @@ static void run_config_mode(app_config_t *cfg)
 	const TickType_t advertising_started = xTaskGetTickCount();
 	update_status();
 	if (connect(cfg) == ESP_OK)
-		publish();
+		publish(cfg);
 	update_status();
 
 	TickType_t last_publish = xTaskGetTickCount();
@@ -172,7 +195,7 @@ static void run_config_mode(app_config_t *cfg)
 			if (!mqtt_is_connected() && wifi_get_state() == WIFI_STATE_CONNECTED)
 				mqtt_connect(cfg->broker, MQTT_CONNECT_TIMEOUT_MS);
 			if (mqtt_is_connected())
-				publish();
+				publish(cfg);
 			last_publish = now;
 		}
 		update_status();
@@ -206,12 +229,14 @@ static void deep_sleep(void)
 	}
 	ESP_LOGI(TAG, "sleeping for %ds (SETUP button or reset for BLE)", CONFIG_PUBLISH_INTERVAL_S);
 	ESP_ERROR_CHECK(esp_sleep_enable_timer_wakeup(CONFIG_PUBLISH_INTERVAL_S * 1000000ULL));
+	awake_led(false);
 	esp_deep_sleep_start();
 }
 
 void app_main(void)
 {
 	app_config_t cfg;
+	awake_led(true);
 	ESP_ERROR_CHECK(config_init());
 	config_load(&cfg);
 	ESP_LOGI(TAG, "firmware %s", esp_app_get_description()->version);
@@ -232,7 +257,7 @@ void app_main(void)
 	/* Any failure falls through to deep sleep so the device retries on the next wakeup */
 	else if (connect(&cfg) == ESP_OK)
 	{
-		publish();
+		publish(&cfg);
 	}
 	disconnect();
 	deep_sleep();

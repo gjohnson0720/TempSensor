@@ -1,7 +1,7 @@
 # TempSensor Config (Android)
 
 Phone app for configuring the sensor over BLE: Wi-Fi SSID/password, MQTT broker URL,
-and a live status view (Wi-Fi, MQTT, temperature, humidity, pressure, firmware version).
+MQTT base topic, and a live status view (Wi-Fi, MQTT, temperature, humidity, pressure, firmware version).
 
 ## Build
 

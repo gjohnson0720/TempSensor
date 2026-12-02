@@ -11,6 +11,7 @@ static const char *TAG = "Config";
 #define KEY_SSID       "ssid"
 #define KEY_PASSWORD   "password"
 #define KEY_BROKER     "broker"
+#define KEY_TOPIC      "topic"
 
 esp_err_t config_init(void)
 {
@@ -42,10 +43,11 @@ void config_load(app_config_t *cfg)
 	load_str(nvs, KEY_SSID, cfg->ssid, sizeof(cfg->ssid), CONFIG_WIFI_SSID);
 	load_str(nvs, KEY_PASSWORD, cfg->password, sizeof(cfg->password), CONFIG_WIFI_PASSWORD);
 	load_str(nvs, KEY_BROKER, cfg->broker, sizeof(cfg->broker), CONFIG_BROKER_URL);
+	load_str(nvs, KEY_TOPIC, cfg->topic, sizeof(cfg->topic), CONFIG_MQTT_BASE_TOPIC);
 
 	if (nvs != 0)
 		nvs_close(nvs);
-	ESP_LOGI(TAG, "ssid=\"%s\" broker=\"%s\"", cfg->ssid, cfg->broker);
+	ESP_LOGI(TAG, "ssid=\"%s\" broker=\"%s\" topic=\"%s\"", cfg->ssid, cfg->broker, cfg->topic);
 }
 
 esp_err_t config_save(const app_config_t *cfg)
@@ -63,12 +65,14 @@ esp_err_t config_save(const app_config_t *cfg)
 	if (err == ESP_OK)
 		err = nvs_set_str(nvs, KEY_BROKER, cfg->broker);
 	if (err == ESP_OK)
+		err = nvs_set_str(nvs, KEY_TOPIC, cfg->topic);
+	if (err == ESP_OK)
 		err = nvs_commit(nvs);
 	nvs_close(nvs);
 
 	if (err != ESP_OK)
 		ESP_LOGE(TAG, "saving config failed: %s", esp_err_to_name(err));
 	else
-		ESP_LOGI(TAG, "saved ssid=\"%s\" broker=\"%s\"", cfg->ssid, cfg->broker);
+		ESP_LOGI(TAG, "saved ssid=\"%s\" broker=\"%s\" topic=\"%s\"", cfg->ssid, cfg->broker, cfg->topic);
 	return err;
 }

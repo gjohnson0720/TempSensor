@@ -25,8 +25,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         ble.readStatus()
     }
 
-    fun apply(ssid: String, password: String, broker: String) = launchOp("Save") {
-        ble.apply(ssid, password, broker)
+    fun apply(ssid: String, password: String, broker: String, topic: String) = launchOp("Save") {
+        ble.apply(ssid, password, broker, topic)
         _message.value = "Saved. The sensor is reconnecting with the new settings…"
     }
 

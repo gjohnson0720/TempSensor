@@ -16,6 +16,13 @@ menu "TempSensor Configuration"
         help
             URL of the broker to connect to
 
+    config MQTT_BASE_TOPIC
+        string "MQTT base topic"
+        default "home/default"
+        help
+            Readings are published under this prefix: <topic>/temperature, <topic>/humidity,
+            <topic>/pressure and <topic>/sensor_status. No trailing slash or wildcards.
+
     config PUBLISH_INTERVAL_S
         int "Publish interval (seconds)"
         default 300

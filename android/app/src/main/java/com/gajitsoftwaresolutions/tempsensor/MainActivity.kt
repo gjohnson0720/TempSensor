@@ -174,11 +174,14 @@ private fun DeviceScreen(vm: MainViewModel) {
     val status by vm.ble.status.collectAsStateWithLifecycle()
     val currentSsid by vm.ble.ssid.collectAsStateWithLifecycle()
     val currentBroker by vm.ble.broker.collectAsStateWithLifecycle()
+    val currentTopic by vm.ble.topic.collectAsStateWithLifecycle()
     val busy by vm.busy.collectAsStateWithLifecycle()
 
     // Re-seed the fields whenever the device reports new values
     var ssid by rememberSaveable(currentSsid) { mutableStateOf(currentSsid) }
     var broker by rememberSaveable(currentBroker) { mutableStateOf(currentBroker) }
+    var topic by rememberSaveable(currentTopic) { mutableStateOf(currentTopic) }
+    val topicValid = SensorUuids.isValidTopic(topic.trim())
     var password by rememberSaveable { mutableStateOf("") }
 
     Column(
@@ -235,12 +238,28 @@ private fun DeviceScreen(vm: MainViewModel) {
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                     modifier = Modifier.fillMaxWidth(),
                 )
+                OutlinedTextField(
+                    value = topic,
+                    onValueChange = { if (it.toByteArray().size <= SensorUuids.TOPIC_MAX) topic = it },
+                    label = { Text("MQTT base topic") },
+                    placeholder = { Text("home/default") },
+                    supportingText = {
+                        Text(
+                            if (topic.isBlank() || topicValid) "Publishes to ${topic.trim().ifBlank { "<topic>" }}/temperature, …"
+                            else "No + or # wildcards, and no trailing /"
+                        )
+                    },
+                    isError = topic.isNotBlank() && !topicValid,
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                    modifier = Modifier.fillMaxWidth(),
+                )
                 Button(
                     onClick = {
-                        vm.apply(ssid.trim(), password, broker.trim())
+                        vm.apply(ssid.trim(), password, broker.trim(), topic.trim())
                         password = ""
                     },
-                    enabled = !busy && ssid.isNotBlank() && broker.isNotBlank(),
+                    enabled = !busy && ssid.isNotBlank() && broker.isNotBlank() && topicValid,
                 ) { Text("Save & apply") }
             }
         }

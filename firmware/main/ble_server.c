@@ -24,6 +24,7 @@ static const ble_uuid128_t password_uuid = SENSOR_UUID(0x1002);
 static const ble_uuid128_t broker_uuid = SENSOR_UUID(0x1003);
 static const ble_uuid128_t command_uuid = SENSOR_UUID(0x1004);
 static const ble_uuid128_t status_uuid = SENSOR_UUID(0x1005);
+static const ble_uuid128_t topic_uuid = SENSOR_UUID(0x1006);
 
 #define STATUS_MAX_LEN 240  /*!< fits one notification at the 247 byte MTU the app requests */
 
@@ -47,7 +48,14 @@ static int read_str(struct ble_gatt_access_ctxt *ctxt, const char *value)
 	return rc == 0 ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
 }
 
-static int write_str(struct ble_gatt_access_ctxt *ctxt, char *dest, size_t size)
+/* A publish topic can't be empty, contain wildcards, or end in '/' (we append "/<leaf>") */
+static bool valid_topic(const char *s)
+{
+	size_t len = strlen(s);
+	return len > 0 && s[len - 1] != '/' && strpbrk(s, "+#") == NULL;
+}
+
+static int write_str(struct ble_gatt_access_ctxt *ctxt, char *dest, size_t size, bool (*validate)(const char *))
 {
 	char buf[CONFIG_BROKER_MAX_LEN + 1];
 	uint16_t len = OS_MBUF_PKTLEN(ctxt->om);
@@ -56,6 +64,8 @@ static int write_str(struct ble_gatt_access_ctxt *ctxt, char *dest, size_t size)
 	if (ble_hs_mbuf_to_flat(ctxt->om, buf, sizeof(buf) - 1, &len) != 0)
 		return BLE_ATT_ERR_UNLIKELY;
 	buf[len] = '\0';
+	if (validate != NULL && !validate(buf))
+		return BLE_ATT_ERR_VALUE_NOT_ALLOWED;
 
 	xSemaphoreTake(lock, portMAX_DELAY);
 	strlcpy(dest, buf, size);
@@ -69,11 +79,13 @@ static int chr_access(uint16_t conn, uint16_t attr_handle, struct ble_gatt_acces
 	bool is_write = ctxt->op == BLE_GATT_ACCESS_OP_WRITE_CHR;
 
 	if (ble_uuid_cmp(uuid, &ssid_uuid.u) == 0)
-		return is_write ? write_str(ctxt, staged.ssid, sizeof(staged.ssid)) : read_str(ctxt, staged.ssid);
+		return is_write ? write_str(ctxt, staged.ssid, sizeof(staged.ssid), NULL) : read_str(ctxt, staged.ssid);
 	if (ble_uuid_cmp(uuid, &password_uuid.u) == 0)
-		return write_str(ctxt, staged.password, sizeof(staged.password));
+		return write_str(ctxt, staged.password, sizeof(staged.password), NULL);
 	if (ble_uuid_cmp(uuid, &broker_uuid.u) == 0)
-		return is_write ? write_str(ctxt, staged.broker, sizeof(staged.broker)) : read_str(ctxt, staged.broker);
+		return is_write ? write_str(ctxt, staged.broker, sizeof(staged.broker), NULL) : read_str(ctxt, staged.broker);
+	if (ble_uuid_cmp(uuid, &topic_uuid.u) == 0)
+		return is_write ? write_str(ctxt, staged.topic, sizeof(staged.topic), valid_topic) : read_str(ctxt, staged.topic);
 	if (ble_uuid_cmp(uuid, &status_uuid.u) == 0)
 		return read_str(ctxt, status);
 	if (ble_uuid_cmp(uuid, &command_uuid.u) == 0)
@@ -101,6 +113,7 @@ static const struct ble_gatt_svc_def gatt_svcs[] = {
 			{ .uuid = &command_uuid.u, .access_cb = chr_access, .flags = BLE_GATT_CHR_F_WRITE },
 			{ .uuid = &status_uuid.u, .access_cb = chr_access, .flags = BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_NOTIFY,
 					.val_handle = &status_handle },
+			{ .uuid = &topic_uuid.u, .access_cb = chr_access, .flags = BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_WRITE },
 			{ 0 },
 		},
 	},

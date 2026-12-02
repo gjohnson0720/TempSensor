@@ -13,7 +13,9 @@
  *   1003  broker    read/write  UTF-8 URI, max 127 bytes
  *   1004  command   write       1 byte, see ble_cmd_t
  *   1005  status    read/notify UTF-8 JSON: wifi, mqtt, temp (F), hum (%), press (Pa), fw
- * Writes to SSID/password/broker are only staged; BLE_CMD_APPLY saves them.
+ *   1006  topic     read/write  UTF-8 MQTT base topic, max 64 bytes; no wildcards,
+ *                               no trailing '/'. Readings publish to <topic>/temperature etc.
+ * Writes to SSID/password/broker/topic are only staged; BLE_CMD_APPLY saves them.
  * Keep this table in sync with android/app/.../SensorUuids.kt.
  */
 

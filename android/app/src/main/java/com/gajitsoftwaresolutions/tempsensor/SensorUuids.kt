@@ -12,6 +12,7 @@ object SensorUuids {
     val BROKER: UUID = uuid(0x1003)
     val COMMAND: UUID = uuid(0x1004)
     val STATUS: UUID = uuid(0x1005)
+    val TOPIC: UUID = uuid(0x1006)
 
     /** Client Characteristic Configuration descriptor, used to enable notifications */
     val CCCD: UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
@@ -22,4 +23,9 @@ object SensorUuids {
     const val SSID_MAX = 32
     const val PASSWORD_MAX = 64
     const val BROKER_MAX = 127
+    const val TOPIC_MAX = 64
+
+    /** Mirrors valid_topic() in ble_server.c: non-empty, no wildcards, no trailing slash */
+    fun isValidTopic(topic: String): Boolean =
+        topic.isNotEmpty() && !topic.endsWith("/") && !topic.contains('+') && !topic.contains('#')
 }

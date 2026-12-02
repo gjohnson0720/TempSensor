@@ -1062,6 +1062,8 @@ CONFIG_WIFI_PASSWORD=""
 # default:
 CONFIG_BROKER_URL="mqtt://mqtt.eclipseprojects.io"
 # default:
+CONFIG_MQTT_BASE_TOPIC="home/default"
+# default:
 CONFIG_PUBLISH_INTERVAL_S=300
 
 #

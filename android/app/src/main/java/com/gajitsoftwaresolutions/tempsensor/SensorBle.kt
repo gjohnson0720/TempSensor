@@ -84,6 +84,8 @@ class SensorBle(private val context: Context, private val scope: CoroutineScope)
     val ssid: StateFlow<String> = _ssid
     private val _broker = MutableStateFlow("")
     val broker: StateFlow<String> = _broker
+    private val _topic = MutableStateFlow("")
+    val topic: StateFlow<String> = _topic
     private val _error = MutableStateFlow<String?>(null)
     val error: StateFlow<String?> = _error
 
@@ -192,6 +194,7 @@ class SensorBle(private val context: Context, private val scope: CoroutineScope)
     suspend fun readSettings() {
         _ssid.value = readString(SensorUuids.SSID)
         _broker.value = readString(SensorUuids.BROKER)
+        _topic.value = readString(SensorUuids.TOPIC)
     }
 
     suspend fun readStatus() {
@@ -200,14 +203,16 @@ class SensorBle(private val context: Context, private val scope: CoroutineScope)
     }
 
     /** Sends the settings, then tells the device to save them and reconnect. A blank password keeps the current one. */
-    suspend fun apply(ssid: String, password: String, broker: String) {
+    suspend fun apply(ssid: String, password: String, broker: String, topic: String) {
         write(SensorUuids.SSID, ssid.toByteArray())
         if (password.isNotEmpty())
             write(SensorUuids.PASSWORD, password.toByteArray())
         write(SensorUuids.BROKER, broker.toByteArray())
+        write(SensorUuids.TOPIC, topic.toByteArray())
         write(SensorUuids.COMMAND, byteArrayOf(SensorUuids.CMD_APPLY))
         _ssid.value = ssid
         _broker.value = broker
+        _topic.value = topic
     }
 
     /** Tells the device to leave config mode and go back to its sleep cycle; it disconnects shortly after */
